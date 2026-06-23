@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+# ============================================================
+# PREDICTIVE SIGNAL SYSTEM - STANDALONE
+# Independent system that doesn't affect main trading engine
+# ============================================================
+
+import sys
+import os
+import logging
+import time
+import threading
+import json
+import requests
+from collections import deque
+from datetime import datetime
+from flask import Flask, jsonify, request
+from flask_cors import CORS
+
+# ---------- CONFIGURATION ----------
+DEBUG_MODE = os.getenv("DEBUG_MODE", "0") == "1"
+PORT = int(os.getenv("PORT", 10000))
+
+logging.basicConfig(
+    level=logging.DEBUG if DEBUG_MODE else logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    stream=sys.stdout
+)
+logger = logging.getLogger("PredictiveSignals")
+
+app = Flask(__name__)
+
+# Enable CORS for all origins (needed for WordPress)
+CORS(app, resources={r"/api/*": {"origins": "*"}})
+
+# ============================================================
+# SIMULATED PREDICTIVE ENGINE
+# (Replace this with your actual prediction logic)
+# ============================================================
+
+class PredictiveEngine:
+    """Simulates predictive signals - Replace with your actual logic"""
+    
+    def __init__(self):
+        self.history = {}
+        self.last_update = 0
+        
+        # Sample indices
+        self.indices = [
+            "NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX",
+            "GOLD", "SILVER", "CRUDEOIL", "NATURALGAS", "COPPER"
+        ]
+        
+        # Initialize history
+        for idx in self.indices:
+            self.history[idx] = deque(maxlen=20)
+    
+    def generate_prediction(self, index_name):
+        """Generate a prediction for an index"""
+        
+        # Simulate sentiment (50-70 range, slowly moving)
+        import random
+        sentiment = 50 + random.uniform(-10, 20)
+        
+        # Simulate ADX (15-35 range)
+        adx = 15 + random.uniform(0, 20)
+        
+        # Simulate regime
+        regimes = ["NORMAL", "TRENDING", "RANGING", "VOLATILE"]
+        regime = random.choice(regimes)
+        
+        # Store history
+        self.history[index_name].append(sentiment)
+        
+        # Determine prediction based on sentiment and ADX
+        confidence = 0
+        predicted_action = "NO_PREDICTION"
+        signals = []
+        
+        # Calculate trend
+        if len(self.history[index_name]) >= 3:
+            recent = list(self.history[index_name])[-5:]
+            trend = recent[-1] - recent[0]
+            
+            # Generate signals based on trend
+            if trend > 3 and adx > 20:
+                confidence = min(60 + trend * 2, 85)
+                predicted_action = "PREDICT_BUY_CE"
+                signals.append("📈 Bullish momentum detected")
+                signals.append(f"📊 Sentiment rising: {trend:.1f} points")
+            elif trend < -3 and adx > 20:
+                confidence = min(60 + abs(trend) * 2, 85)
+                predicted_action = "PREDICT_BUY_PE"
+                signals.append("📉 Bearish momentum detected")
+                signals.append(f"📊 Sentiment falling: {abs(trend):.1f} points")
+            elif adx > 25:
+                confidence = 50
+                predicted_action = "PREDICT_LOW_BUY_CE" if sentiment > 55 else "PREDICT_LOW_BUY_PE"
+                signals.append("🔄 Trend developing")
+            else:
+                confidence = 0
+                predicted_action = "NO_PREDICTION"
+                signals.append("⏳ Waiting for clear signals")
+            
+            # Additional signals
+            if adx > 25:
+                signals.append(f"📈 ADX confirming trend: {adx:.1f}")
+            if regime == "TRENDING":
+                signals.append("🔄 Regime: Trending")
+            elif regime == "RANGING":
+                signals.append("📊 Regime: Ranging - Caution")
+        else:
+            signals.append("🔮 Building history...")
+        
+        # Determine status
+        status = "EARLY_WARNING" if confidence > 30 else "MONITORING"
+        
+        # Estimate time to signal (simulated)
+        estimated_time = max(2, int(10 - confidence / 10))
+        
+        # Simulate signals count
+        signals_count = len([s for s in signals if s != "🔮 Building history..." and s != "⏳ Waiting for clear signals"])
+        
+        return {
+            "index": index_name,
+            "status": status,
+            "sentiment": round(sentiment, 1),
+            "adx": round(adx, 1),
+            "regime": regime,
+            "predicted_action": predicted_action,
+            "confidence": confidence,
+            "action_confidence": min(confidence, 85),
+            "strength": "HIGH" if confidence > 60 else "MEDIUM" if confidence > 40 else "LOW",
+            "signals_count": signals_count,
+            "early_signals": signals[:5],
+            "estimated_time": f"{estimated_time} min",
+            "timestamp": datetime.now().isoformat()
+        }
+
+engine = PredictiveEngine()
+
+# ============================================================
+# HEALTH CHECK - For Render
+# ============================================================
+
+@app.route("/", methods=["GET"])
+def home():
+    return jsonify({
+        "status": "online",
+        "service": "Predictive Signal System",
+        "version": "1.0",
+        "endpoints": {
+            "/": "This page",
+            "/api/predict/all": "Get all predictions",
+            "/api/predict/<index>": "Get prediction for specific index",
+            "/api/health": "Health check",
+            "/api/status": "System status"
+        },
+        "indices": engine.indices,
+        "timestamp": datetime.now().isoformat()
+    })
+
+@app.route("/api/health", methods=["GET"])
+def health():
+    """Health check for Render"""
+    return jsonify({
+        "status": "healthy",
+        "timestamp": datetime.now().isoformat()
+    })
+
+@app.route("/api/status", methods=["GET"])
+def status():
+    """Detailed status"""
+    return jsonify({
+        "status": "running",
+        "indices": len(engine.indices),
+        "history_size": {idx: len(engine.history[idx]) for idx in engine.indices},
+        "uptime": time.time() - start_time if 'start_time' in globals() else 0,
+        "timestamp": datetime.now().isoformat()
+    })
+
+# ============================================================
+# MAIN PREDICTION ENDPOINTS
+# ============================================================
+
+@app.route("/api/predict/<index_name>", methods=["GET"])
+def get_prediction(index_name):
+    """Get prediction for a specific index"""
+    
+    if index_name not in engine.indices:
+        return jsonify({
+            "error": f"Index '{index_name}' not found",
+            "available": engine.indices
+        }), 404
+    
+    prediction = engine.generate_prediction(index_name)
+    
+    return jsonify({
+        "index": index_name,
+        "prediction": prediction,
+        "timestamp": datetime.now().isoformat()
+    })
+
+@app.route("/api/predict/all", methods=["GET"])
+def get_all_predictions():
+    """Get predictions for all indices"""
+    
+    predictions = {}
+    market_open = True  # Simulated - replace with actual market check
+    
+    for idx in engine.indices:
+        pred = engine.generate_prediction(idx)
+        predictions[idx] = pred
+    
+    return jsonify({
+        "timestamp": datetime.now().isoformat(),
+        "market_open": market_open,
+        "mcx_open": market_open,
+        "expiry_day": False,
+        "predictions": predictions,
+        "count": len(predictions),
+        "summary": {
+            "total": len(predictions),
+            "early_warnings": sum(1 for p in predictions.values() if p.get("status") == "EARLY_WARNING"),
+            "monitoring": sum(1 for p in predictions.values() if p.get("status") == "MONITORING")
+        }
+    })
+
+@app.route("/api/predict/summary", methods=["GET"])
+def get_summary():
+    """Get a summary of all predictions"""
+    
+    all_predictions = []
+    for idx in engine.indices:
+        pred = engine.generate_prediction(idx)
+        if pred.get("confidence", 0) > 30:
+            all_predictions.append({
+                "index": idx,
+                "action": pred.get("predicted_action"),
+                "confidence": pred.get("confidence"),
+                "strength": pred.get("strength")
+            })
+    
+    all_predictions.sort(key=lambda x: x["confidence"], reverse=True)
+    
+    return jsonify({
+        "timestamp": datetime.now().isoformat(),
+        "total_predictions": len(all_predictions),
+        "predictions": all_predictions[:10],
+        "best": all_predictions[0] if all_predictions else None
+    })
+
+# ============================================================
+# BACKGROUND MONITOR (Optional)
+# ============================================================
+
+def background_monitor():
+    """Background thread for continuous monitoring"""
+    while True:
+        try:
+            logger.info("🔮 Running predictive scan...")
+            
+            # Generate predictions for all indices
+            for idx in engine.indices:
+                pred = engine.generate_prediction(idx)
+                if pred.get("confidence", 0) > 60:
+                    logger.info(f"🔮 {idx}: {pred['predicted_action']} | Conf: {pred['confidence']}% | Time: {pred['estimated_time']}")
+            
+            time.sleep(30)  # Check every 30 seconds
+            
+        except Exception as e:
+            logger.error(f"Monitor error: {e}")
+            time.sleep(60)
+
+def start_monitor():
+    """Start background monitoring"""
+    thread = threading.Thread(target=background_monitor, daemon=True)
+    thread.start()
+    logger.info("✅ Predictive monitor started")
+
+# ============================================================
+# RECORD START TIME
+# ============================================================
+
+start_time = time.time()
+
+# ============================================================
+# MAIN ENTRY POINT
+# ============================================================
+
+if __name__ == "__main__":
+    logger.info("🚀 Starting Predictive Signal System")
+    logger.info(f"📊 Port: {PORT}")
+    logger.info(f"🔧 Debug: {DEBUG_MODE}")
+    logger.info(f"📈 Monitoring {len(engine.indices)} indices")
+    
+    # Start background monitor
+    start_monitor()
+    
+    # Run Flask app
+    app.run(host="0.0.0.0", port=PORT, debug=DEBUG_MODE)
